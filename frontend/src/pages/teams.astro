@@ -1,0 +1,125 @@
+---
+import AppLayout from "../layouts/AppLayout.astro";
+---
+
+<AppLayout title="Equipes">
+  <section class="panel p-4">
+    <form id="teamForm" class="grid gap-3 sm:grid-cols-[1fr_160px_auto]">
+      <input type="hidden" id="teamId" />
+      <input id="teamName" class="input" placeholder="Nome da equipe" required />
+      <select id="teamActive" class="input">
+        <option value="true">Ativa</option>
+        <option value="false">Inativa</option>
+      </select>
+      <button class="btn-primary">Salvar equipe</button>
+    </form>
+    <p id="teamError" class="mt-3 hidden rounded-md bg-red-50 px-3 py-2 text-sm text-red-700"></p>
+  </section>
+
+  <section class="panel mt-6 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full">
+        <thead class="bg-slate-50">
+          <tr>
+            <th class="th">Nome</th>
+            <th class="th">Slug</th>
+            <th class="th">Status</th>
+            <th class="th">Contatos</th>
+            <th class="th">Ações</th>
+          </tr>
+        </thead>
+        <tbody id="teamsTable"></tbody>
+      </table>
+    </div>
+  </section>
+</AppLayout>
+
+<script>
+  // @ts-nocheck
+  const API = import.meta.env.PUBLIC_API_URL ?? "http://localhost:3333/api";
+  let teams = [];
+  const table = document.querySelector("#teamsTable");
+  const form = document.querySelector("#teamForm");
+  const errorBox = document.querySelector("#teamError");
+
+  async function api(path, options = {}) {
+    const response = await fetch(`${API}${path}`, {
+      headers: { "Content-Type": "application/json", ...(options.headers ?? {}) },
+      ...options
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: "Erro inesperado" }));
+      throw new Error(error.message);
+    }
+    return response.status === 204 ? null : response.json();
+  }
+
+  function render() {
+    table.innerHTML = teams.map((team) => `
+      <tr>
+        <td class="td font-medium">${team.name}</td>
+        <td class="td">${team.slug}</td>
+        <td class="td">${team.active ? "Ativa" : "Inativa"}</td>
+        <td class="td">${team.contactsCount ?? 0}</td>
+        <td class="td">
+          <div class="flex gap-2">
+            <button class="btn-secondary" data-edit="${team.id}">Editar</button>
+            <button class="btn-danger" data-delete="${team.id}">Excluir</button>
+          </div>
+        </td>
+      </tr>
+    `).join("") || `<tr><td colspan="5" class="td text-center">Nenhuma equipe cadastrada.</td></tr>`;
+  }
+
+  async function load() {
+    teams = await api("/teams");
+    render();
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    errorBox.classList.add("hidden");
+    const id = document.querySelector("#teamId").value;
+    const payload = {
+      name: document.querySelector("#teamName").value,
+      active: document.querySelector("#teamActive").value === "true"
+    };
+
+    try {
+      await api(id ? `/teams/${id}` : "/teams", {
+        method: id ? "PUT" : "POST",
+        body: JSON.stringify(payload)
+      });
+      form.reset();
+      document.querySelector("#teamId").value = "";
+      await load();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.classList.remove("hidden");
+    }
+  });
+
+  table.addEventListener("click", async (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const editId = button.dataset.edit;
+    const deleteId = button.dataset.delete;
+
+    try {
+      if (editId) {
+        const team = teams.find((item) => item.id === editId);
+        document.querySelector("#teamId").value = team.id;
+        document.querySelector("#teamName").value = team.name;
+        document.querySelector("#teamActive").value = String(team.active);
+      }
+      if (deleteId && confirm("Excluir esta equipe?")) {
+        await api(`/teams/${deleteId}`, { method: "DELETE" });
+        await load();
+      }
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+
+  load().catch(console.error);
+</script>

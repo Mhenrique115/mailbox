@@ -1,0 +1,239 @@
+---
+import AppLayout from "../layouts/AppLayout.astro";
+---
+
+<AppLayout title="Sincronização">
+  <section class="panel mb-6 p-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-semibold">Google Contatos</h2>
+        <p id="googleStatus" class="mt-1 text-sm text-slate-500">Verificando conexão...</p>
+      </div>
+      <button id="connectGoogle" class="btn-primary">Conectar Google</button>
+    </div>
+  </section>
+
+  <section class="panel p-6">
+    <div class="flex flex-wrap gap-3">
+      <button id="syncContacts" class="btn-primary">Sincronizar contatos</button>
+      <button id="syncTeams" class="btn-secondary">Sincronizar marcadores/equipes</button>
+      <button id="syncAll" class="btn-secondary">Sincronizar tudo</button>
+    </div>
+    <p id="syncFeedback" class="mt-4 hidden rounded-md px-3 py-2 text-sm"></p>
+  </section>
+
+  <section class="panel mt-6 p-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+      <h2 class="font-semibold">Logs de sincronização</h2>
+        <p id="logSummary" class="mt-1 text-sm text-slate-500"></p>
+      </div>
+      <button id="reloadLogs" class="btn-secondary">Atualizar</button>
+    </div>
+
+    <div class="mt-5 grid gap-3 lg:grid-cols-[180px_1fr_180px_150px]">
+      <label class="space-y-1">
+        <span class="label">Data</span>
+        <input id="filterDate" class="input" type="date" />
+      </label>
+      <label class="space-y-1">
+          <span class="label">Ação</span>
+        <select id="filterAction" class="input">
+          <option value="">Todas as ações</option>
+          <option value="syncContact">Sincronizar contato</option>
+          <option value="syncTeamLabel">Sincronizar marcador</option>
+          <option value="addContactToLabel">Adicionar ao marcador</option>
+        </select>
+      </label>
+      <label class="space-y-1">
+        <span class="label">Status</span>
+        <select id="filterStatus" class="input">
+          <option value="">Todos</option>
+          <option value="success">Sucesso</option>
+          <option value="error">Erro</option>
+        </select>
+      </label>
+      <label class="space-y-1">
+        <span class="label">Linhas</span>
+        <select id="filterLimit" class="input">
+          <option value="10">10</option>
+          <option value="20" selected>20</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+        </select>
+      </label>
+    </div>
+
+    <div id="logs" class="mt-5 overflow-hidden rounded-md border border-brand-100"></div>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <button id="previousPage" class="btn-secondary">Anterior</button>
+      <span id="pageInfo" class="text-sm text-slate-600"></span>
+      <button id="nextPage" class="btn-secondary">Próxima</button>
+    </div>
+  </section>
+</AppLayout>
+
+<script>
+  // @ts-nocheck
+  const API = import.meta.env.PUBLIC_API_URL ?? "http://localhost:3333/api";
+  const logs = document.querySelector("#logs");
+  const feedback = document.querySelector("#syncFeedback");
+  const pageInfo = document.querySelector("#pageInfo");
+  const logSummary = document.querySelector("#logSummary");
+  const syncButtons = [
+    document.querySelector("#syncContacts"),
+    document.querySelector("#syncTeams"),
+    document.querySelector("#syncAll")
+  ];
+  let currentPage = 1;
+  let pagination = null;
+
+  const formatDate = (value) => new Date(value).toLocaleString("pt-BR");
+  const statusLabel = (status) => ({
+    success: "Sucesso",
+    error: "Erro"
+  })[status] ?? status;
+
+  async function api(path, options = {}) {
+    const response = await fetch(`${API}${path}`, options);
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: "Erro inesperado" }));
+      throw new Error(error.message);
+    }
+    return response.json();
+  }
+
+  function showFeedback(message, ok = true) {
+    feedback.textContent = message;
+    feedback.className = `mt-4 rounded-md px-3 py-2 text-sm ${ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`;
+  }
+
+  function setSyncLoading(activeButton, loading) {
+    syncButtons.forEach((button) => {
+      button.disabled = loading;
+    });
+
+    if (!activeButton) return;
+
+    if (loading) {
+      activeButton.dataset.defaultText = activeButton.textContent;
+      activeButton.textContent = "Sincronizando...";
+      return;
+    }
+
+    activeButton.textContent = activeButton.dataset.defaultText;
+  }
+
+  function buildLogQuery() {
+    const params = new URLSearchParams();
+    const date = document.querySelector("#filterDate").value;
+    const action = document.querySelector("#filterAction").value;
+    const status = document.querySelector("#filterStatus").value;
+    const limit = document.querySelector("#filterLimit").value;
+
+    if (date) params.set("date", date);
+    if (action) params.set("action", action);
+    if (status) params.set("status", status);
+    params.set("limit", limit);
+    params.set("page", currentPage);
+
+    return params.toString();
+  }
+
+  async function loadLogs() {
+    const data = await api(`/sync/logs?${buildLogQuery()}`);
+    pagination = data.pagination;
+    const items = data.items ?? [];
+
+    logs.innerHTML = `
+      <table class="min-w-full">
+        <thead class="bg-slate-50">
+          <tr>
+            <th class="th">Data</th>
+            <th class="th">Ação</th>
+            <th class="th">Status</th>
+            <th class="th">Mensagem</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((log) => `
+            <tr>
+              <td class="td">${formatDate(log.createdAt)}</td>
+              <td class="td">${log.actionLabel ?? log.action}</td>
+              <td class="td">${statusLabel(log.status)}</td>
+              <td class="td">${log.message}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="4" class="td text-center">Nenhum log registrado.</td></tr>`}
+        </tbody>
+      </table>
+    `;
+
+    logSummary.textContent = `${pagination.total} registro(s) encontrado(s)`;
+    pageInfo.textContent = `Página ${pagination.page} de ${pagination.totalPages}`;
+    document.querySelector("#previousPage").disabled = !pagination.hasPreviousPage;
+    document.querySelector("#nextPage").disabled = !pagination.hasNextPage;
+  }
+
+  async function loadGoogleStatus() {
+    const status = await api("/google/oauth/status");
+    document.querySelector("#googleStatus").textContent = status.connected
+      ? `Conectado${status.updatedAt ? ` desde ${formatDate(status.updatedAt)}` : ""}`
+      : "Não conectado";
+  }
+
+  async function run(path, message, activeButton) {
+    setSyncLoading(activeButton, true);
+
+    try {
+      await api(path, { method: "POST" });
+      showFeedback(message);
+      currentPage = 1;
+      await loadLogs();
+    } catch (error) {
+      showFeedback(error.message, false);
+    } finally {
+      setSyncLoading(activeButton, false);
+    }
+  }
+
+  function resetAndLoadLogs() {
+    currentPage = 1;
+    loadLogs().catch(console.error);
+  }
+
+  document.querySelector("#syncContacts").addEventListener("click", (event) =>
+    run("/sync/contacts", "Contatos sincronizados.", event.currentTarget)
+  );
+  document.querySelector("#syncTeams").addEventListener("click", (event) =>
+    run("/sync/teams", "Marcadores sincronizados.", event.currentTarget)
+  );
+  document.querySelector("#syncAll").addEventListener("click", (event) =>
+    run("/sync/all", "Sincronização completa executada.", event.currentTarget)
+  );
+  document.querySelector("#reloadLogs").addEventListener("click", loadLogs);
+  document.querySelector("#filterDate").addEventListener("change", resetAndLoadLogs);
+  document.querySelector("#filterAction").addEventListener("change", resetAndLoadLogs);
+  document.querySelector("#filterStatus").addEventListener("change", resetAndLoadLogs);
+  document.querySelector("#filterLimit").addEventListener("change", resetAndLoadLogs);
+  document.querySelector("#previousPage").addEventListener("click", () => {
+    if (!pagination?.hasPreviousPage) return;
+    currentPage -= 1;
+    loadLogs().catch(console.error);
+  });
+  document.querySelector("#nextPage").addEventListener("click", () => {
+    if (!pagination?.hasNextPage) return;
+    currentPage += 1;
+    loadLogs().catch(console.error);
+  });
+  document.querySelector("#connectGoogle").addEventListener("click", async () => {
+    try {
+      const { url } = await api("/google/oauth/url");
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      showFeedback(error.message, false);
+    }
+  });
+
+  Promise.all([loadGoogleStatus(), loadLogs()]).catch(console.error);
+</script>

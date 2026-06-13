@@ -1,0 +1,109 @@
+---
+import AppLayout from "../layouts/AppLayout.astro";
+---
+
+<AppLayout title="Importação CSV">
+  <section class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+    <div class="panel p-5">
+      <form id="importForm" class="space-y-4">
+        <label class="block space-y-2">
+          <span class="label">Arquivo CSV</span>
+          <input id="csvFile" class="input" type="file" accept=".csv,text/csv" required />
+        </label>
+        <button class="btn-primary">Importar contatos</button>
+      </form>
+      <div id="result" class="mt-5 hidden rounded-md border border-slate-200 bg-slate-50 p-4"></div>
+    </div>
+
+    <div class="panel p-5">
+      <h2 class="font-semibold">Formato aceito</h2>
+      <pre class="mt-4 overflow-x-auto rounded-md bg-slate-950 p-4 text-sm text-white">codigo,nome,email,equipe
+231,Joao Silva,joao@gmail.com,Comercial
+232,Maria Souza,maria@gmail.com,Financeiro</pre>
+    </div>
+  </section>
+
+  <section class="panel mt-6 p-5">
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="font-semibold">Histórico de importação</h2>
+      <button id="reloadLogs" class="btn-secondary">Atualizar</button>
+    </div>
+    <div id="logs" class="mt-4 space-y-4"></div>
+  </section>
+</AppLayout>
+
+<script>
+  // @ts-nocheck
+  const API = import.meta.env.PUBLIC_API_URL ?? "http://localhost:3333/api";
+  const form = document.querySelector("#importForm");
+  const result = document.querySelector("#result");
+  const logs = document.querySelector("#logs");
+
+  const formatDate = (value) => new Date(value).toLocaleString("pt-BR");
+
+  function renderLog(log) {
+    const failed = log.errors?.length ?? 0;
+    return `
+      <article class="rounded-md border border-slate-200 p-4">
+        <div class="flex flex-wrap justify-between gap-2">
+          <p class="font-medium">${formatDate(log.createdAt)}</p>
+          <p class="text-sm text-slate-500">${log.imported} importados, ${failed} erros, ${log.totalRows} linhas</p>
+        </div>
+        ${log.errors?.length ? `
+          <ul class="mt-3 space-y-2 text-sm text-red-700">
+            ${log.errors.map((error) => `<li>Linha ${error.line}: ${error.reason}</li>`).join("")}
+          </ul>
+        ` : `<p class="mt-3 text-sm text-emerald-700">Sem erros</p>`}
+      </article>
+    `;
+  }
+
+  async function loadLogs() {
+    const response = await fetch(`${API}/imports/logs`);
+    const data = await response.json();
+    logs.innerHTML = data.map(renderLog).join("") || `<p class="text-sm text-slate-500">Nenhuma importação registrada.</p>`;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const file = document.querySelector("#csvFile").files?.[0];
+    if (!file) return;
+
+    const body = new FormData();
+    body.append("file", file);
+
+    const response = await fetch(`${API}/imports/contacts-csv`, {
+      method: "POST",
+      body
+    });
+
+    const data = await response.json();
+    result.classList.remove("hidden");
+
+    if (!response.ok) {
+      result.innerHTML = `<p class="text-sm text-red-700">${data.message ?? "Erro ao importar CSV"}</p>`;
+      return;
+    }
+
+    result.innerHTML = `
+      <p class="font-medium">Relatório da importação</p>
+      <dl class="mt-3 grid gap-3 sm:grid-cols-3">
+        <div><dt class="text-xs text-slate-500">Linhas</dt><dd class="text-xl font-semibold">${data.totalRows}</dd></div>
+        <div><dt class="text-xs text-slate-500">Importados</dt><dd class="text-xl font-semibold text-emerald-700">${data.imported}</dd></div>
+        <div><dt class="text-xs text-slate-500">Erros</dt><dd class="text-xl font-semibold ${data.errors?.length ? "text-red-700" : "text-emerald-700"}">${data.errors?.length ? data.errors.length : "Sem erros"}</dd></div>
+      </dl>
+      ${data.errors?.length ? `
+        <p class="mt-4 text-sm font-medium text-red-700">Importação cancelada. A lista anterior foi mantida.</p>
+        <ul class="mt-2 space-y-1 text-sm text-red-700">
+          ${data.errors.map((error) => `<li>Linha ${error.line}: ${error.reason}</li>`).join("")}
+        </ul>
+      ` : ""}
+      ${!data.errors?.length ? `<p class="mt-4 text-sm font-medium text-emerald-700">Lista anterior substituída pelo CSV importado.</p>` : ""}
+    `;
+    form.reset();
+    await loadLogs();
+  });
+
+  document.querySelector("#reloadLogs").addEventListener("click", loadLogs);
+  loadLogs().catch(console.error);
+</script>

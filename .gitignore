@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.astro/
+.env
+.env.*
+!backend/.env.example
+!frontend/.env.example
+*.log
+backend/src/database/*.json

@@ -1,0 +1,40 @@
+import { AppError } from "../../../shared/errors/AppError.js";
+import { TeamRepository } from "../../teams/repositories/TeamRepository.js";
+import { Contact } from "../entities/Contact.js";
+import { ContactRepository } from "../repositories/ContactRepository.js";
+
+type CreateContactInput = {
+  code: string;
+  name: string;
+  email: string;
+  teamId?: string;
+  active?: boolean;
+};
+
+export class CreateContactService {
+  constructor(
+    private readonly contactRepository = new ContactRepository(),
+    private readonly teamRepository = new TeamRepository()
+  ) {}
+
+  async execute(input: CreateContactInput) {
+    await this.ensureUnique(input.code, input.email);
+
+    if (input.teamId && !(await this.teamRepository.findById(input.teamId))) {
+      throw new AppError("Equipe não encontrada", 404);
+    }
+
+    const contact = new Contact(input);
+    return this.contactRepository.save(contact);
+  }
+
+  private async ensureUnique(code: string, email: string): Promise<void> {
+    if (await this.contactRepository.findByCode(code)) {
+      throw new AppError("Código do contato já existe", 409);
+    }
+
+    if (await this.contactRepository.findByEmail(email)) {
+      throw new AppError("E-mail do contato já existe", 409);
+    }
+  }
+}
